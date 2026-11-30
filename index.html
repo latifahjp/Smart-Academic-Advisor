@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -265,6 +264,14 @@ footer {
     padding: 14px;
   }
 }
+
+.toolbar {display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin:16px 0;}
+.toolbar input,.toolbar select {width:auto; flex:1; min-width:140px; padding:10px; border:1px solid #cbd5e1; border-radius:8px; background:white;}
+dialog {border:0; border-radius:16px; width:min(480px,94vw); padding:24px; color:#334155; max-height:90vh; overflow:auto;}
+dialog::backdrop {background:#15354e88;}
+.danger {background:#b91c1c;color:white;}
+.actions {display:flex;gap:8px;}
+#studentNotice {white-space:normal;}
 </style>
 </head>
 
@@ -361,7 +368,12 @@ footer {
 
   <div class="panel">
     <h3 id="tableTitle">Student Records</h3>
-    <div class="table-wrapper">
+    <div id="studentTools" class="hidden">
+<div class="toolbar"><button id="addStudent" class="primary">+ Add Student</button>
+<input id="studentSearch" aria-label="Search students" placeholder="Search name or matric no.">
+<select id="categoryFilter" aria-label="Category"></select><select id="semesterFilter" aria-label="Semester"></select><select id="sessionFilter" aria-label="Academic session"></select></div>
+<p id="studentTotal" class="subtitle"></p><p id="studentNotice" role="status"></p></div>
+<div class="table-wrapper">
       <table>
         <thead id="tableHead"></thead>
         <tbody id="tableBody"></tbody>
@@ -369,11 +381,22 @@ footer {
     </div>
   </div>
 
-  <footer>Smart Academic Advisor | Version 1.0</footer>
+  <footer>Smart Academic Advisor | Version 2.0</footer>
 </main>
 </div>
 </section>
 
+<dialog id="studentDialog"><form id="studentForm">
+<h2 id="studentFormTitle">Add Student</h2>
+<label for="fMatric">Matric No.</label><input id="fMatric" required>
+<label for="fName">Student Name</label><input id="fName" required>
+<label for="fClass">Class</label><input id="fClass" required>
+<label for="fCategory">Category</label><input id="fCategory" required>
+<label for="fSession">Academic Session</label><input id="fSession" placeholder="2026/2027" required>
+<label for="fSemester">Semester</label><input id="fSemester" type="number" min="1" step="1" required>
+<p id="formError" class="message" role="alert"></p>
+<div class="actions"><button type="submit" id="saveStudent" class="primary">Save Student</button><button type="button" id="cancelStudent">Cancel</button></div>
+</form></dialog>
 <script>
 
 // SUPABASE CONFIGURATION
@@ -387,6 +410,42 @@ const $ = id => document.getElementById(id);
 
 let db;
 let requestVersion = 0;
+let studentRows = [], studentColumns = [], editingId = null, busy = false;
+function fillFilters() {
+  for (const [id,key,label] of [["categoryFilter","category","All categories"],["semesterFilter","semester","All semesters"],["sessionFilter","academic_session","All sessions"]]) {
+    const el=$(id), old=el.value;
+    el.replaceChildren(new Option(label,""));
+    [...new Set(studentRows.map(r=>String(r[key]??"")).filter(Boolean))].sort().forEach(v=>el.add(new Option(v,v)));
+    el.value=[...el.options].some(o=>o.value===old)?old:"";
+  }
+}
+function filterStudents() {
+  const q=$("studentSearch").value.trim().toLowerCase();
+  const rows=studentRows.filter(r=>[r.matric_no,r.full_name].some(v=>String(v??"").toLowerCase().includes(q)) && [["categoryFilter","category"],["semesterFilter","semester"],["sessionFilter","academic_session"]].every(([id,k])=>!$(id).value||String(r[k])===$(id).value));
+  $("studentTotal").textContent=`Showing ${rows.length} of ${studentRows.length} students`;
+  renderTable(rows,studentColumns,true);
+}
+function editStudent(row=null) {
+  if(busy)return;
+  editingId=row?.id??null;
+  $("studentFormTitle").textContent=row?"Edit Student":"Add Student";
+  for(const [id,k] of [["fMatric","matric_no"],["fName","full_name"],["fClass","class_name"],["fCategory","category"],["fSession","academic_session"],["fSemester","semester"]]) $(id).value=row?.[k]??(k==="academic_session"?"2026/2027":k==="semester"?2:"");
+  $("formError").textContent="";
+  $("studentDialog").showModal();
+}
+async function removeStudent(row) {
+  if(busy||!confirm(`Delete ${row.full_name} (${row.matric_no})? Related course records may be affected.`))return;
+  busy=true;
+  const version=requestVersion;
+  try {
+    const {data,error}=await db.from("students").delete().eq("id",row.id).select("id");
+    if(error)throw error;
+    if(data.length!==1)throw new Error("No record deleted. Check access permissions.");
+    if(version===requestVersion){await openPage("students");$("studentNotice").textContent="Student deleted.";}
+  }catch(e){if(version===requestVersion)$("studentNotice").textContent=e.message;}
+  finally{busy=false;}
+}
+
 
 const pages = {
   students: "Student Management",
@@ -403,6 +462,9 @@ function clearTable() {
 
 function showLogin(message = "") {
   requestVersion++;
+  studentRows=[];
+  if ($("studentDialog").open) $("studentDialog").close();
+  $("studentForm").reset();
   clearTable();
   $("accountInfo").textContent = "";
   $("dashboardPage").classList.add("hidden");
@@ -410,7 +472,7 @@ function showLogin(message = "") {
   $("loginMessage").textContent = message;
 }
 
-function renderTable(rows, columns) {
+function renderTable(rows, columns, manage = false) {
   clearTable();
 
   const head = document.createElement("tr");
@@ -421,12 +483,13 @@ function renderTable(rows, columns) {
     head.appendChild(th);
   });
 
+  if(manage){const th=document.createElement("th");th.textContent="Actions";head.appendChild(th);}
   $("tableHead").appendChild(head);
 
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = columns.length;
+    td.colSpan = columns.length + Number(manage);
     td.textContent = "No records found.";
     tr.appendChild(td);
     $("tableBody").appendChild(tr);
@@ -442,6 +505,9 @@ function renderTable(rows, columns) {
       tr.appendChild(td);
     });
 
+    if(manage){const td=document.createElement("td");const actions=document.createElement("div");actions.className="actions";
+      for(const [label,cls,fn] of [["Edit","primary",()=>editStudent(row)],["Delete","danger",()=>removeStudent(row)]]){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;actions.appendChild(b);}
+      td.appendChild(actions);tr.appendChild(td);}
     $("tableBody").appendChild(tr);
   });
 }
@@ -479,6 +545,8 @@ async function openPage(page) {
   $("dashboardMessage").textContent = "";
 
   const overview = page === "overview";
+  $("studentTools").classList.add("hidden");
+  $("studentNotice").textContent="";
   const table = overview ? "students" : page;
 
   $("pageTitle").textContent =
@@ -542,7 +610,11 @@ async function openPage(page) {
       }));
   }
 
-  renderTable(data, columns);
+  if(page==="students"){
+    studentRows=data; studentColumns=[...columns,{key:"academic_session",label:"Academic Session"}];
+    fillFilters(); $("studentTools").classList.remove("hidden"); filterStudents();
+    if(data.length===1000)$("studentNotice").textContent="Showing up to 1,000 records; filters apply to loaded records only.";
+  }else renderTable(data, columns);
 }
 
 async function showDashboard(user) {
@@ -579,6 +651,25 @@ async function initialize() {
     }
   );
 
+  $("addStudent").onclick=()=>editStudent();
+  $("cancelStudent").onclick=()=>{if(!busy)$("studentDialog").close();};
+  $("studentDialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+  $("studentSearch").oninput=filterStudents;
+  for(const id of ["categoryFilter","semesterFilter","sessionFilter"]) $(id).onchange=filterStudents;
+  $("studentForm").onsubmit=async e=>{
+    e.preventDefault(); if(busy)return;
+    const payload={matric_no:$("fMatric").value.trim(),full_name:$("fName").value.trim(),class_name:$("fClass").value.trim(),category:$("fCategory").value.trim(),academic_session:$("fSession").value.trim(),semester:Number($("fSemester").value)};
+    if(Object.values(payload).some(v=>v==="")||!Number.isInteger(payload.semester)||payload.semester<1){$("formError").textContent="Please complete all fields.";return;}
+    busy=true; $("saveStudent").disabled=true; $("formError").textContent="";
+    const version=requestVersion;
+    try{
+      const query=editingId?db.from("students").update(payload).eq("id",editingId):db.from("students").insert(payload);
+      const {data,error}=await query.select("id"); if(error)throw error;
+      if(data.length!==1)throw new Error("Record was not saved. Check permissions.");
+      if(version===requestVersion){$("studentDialog").close();await openPage("students");$("studentNotice").textContent="Student saved successfully.";}
+    }catch(err){if(version===requestVersion)$("formError").textContent=err.message;}
+    finally{busy=false;$("saveStudent").disabled=false;}
+  };
   $("loginForm").addEventListener("submit", async event => {
     event.preventDefault();
 
