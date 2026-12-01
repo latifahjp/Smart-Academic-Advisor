@@ -272,6 +272,7 @@ dialog::backdrop {background:#15354e88;}
 .danger {background:#b91c1c;color:white;}
 .actions {display:flex;gap:8px;}
 #studentNotice {white-space:normal;}
+dialog select, dialog textarea {width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;background:white;}
 </style>
 </head>
 
@@ -378,6 +379,7 @@ dialog::backdrop {background:#15354e88;}
 <input id="courseSearch" aria-label="Search courses" placeholder="Search course code or name">
 <select id="courseSemester" aria-label="Course semester"></select></div>
 <p id="courseTotal" class="subtitle"></p><p id="courseNotice" role="status"></p></div>
+<div id="carryTools" class="hidden"><div class="toolbar"><button id="addCarry" class="primary">+ Add Carry Course</button><input id="carrySearch" placeholder="Search student, course or class" aria-label="Search carry courses"><select id="carryRegFilter" aria-label="Registration status"></select><select id="carryResultFilter" aria-label="Result status"></select></div><p id="carryTotal" class="subtitle"></p><p id="carryNotice" role="status"></p></div>
 <div class="table-wrapper">
       <table>
         <thead id="tableHead"></thead>
@@ -386,7 +388,7 @@ dialog::backdrop {background:#15354e88;}
     </div>
   </div>
 
-  <footer>Smart Academic Advisor | Version 3.0</footer>
+  <footer>Smart Academic Advisor | Version 4.0</footer>
 </main>
 </div>
 </section>
@@ -411,6 +413,14 @@ dialog::backdrop {background:#15354e88;}
 <p id="courseError" class="message" role="alert"></p>
 <div class="actions"><button id="saveCourse" type="submit" class="primary">Save Course</button><button id="cancelCourse" type="button">Cancel</button></div>
 </form></dialog>
+<dialog id="carryDialog"><form id="carryForm"><h2 id="carryFormTitle">Add Carry Course</h2>
+<label for="carryStudent">Student</label><select id="carryStudent" required></select>
+<label for="carryCourse">Course</label><select id="carryCourse" required></select>
+<label for="carryClass">Repeat Class</label><input id="carryClass">
+<label for="carryReg">Registration Status</label><select id="carryReg" required></select>
+<label for="carryResult">Result Status</label><select id="carryResult" required></select>
+<label for="carryNotes">Notes</label><textarea id="carryNotes" rows="3"></textarea>
+<p id="carryError" class="message" role="alert"></p><div class="actions"><button id="saveCarry" type="submit" class="primary">Save Carry Course</button><button id="cancelCarry" type="button">Cancel</button></div></form></dialog>
 <script>
 
 // SUPABASE CONFIGURATION
@@ -495,7 +505,7 @@ async function removeCourse(row){
 }
 const pages = {
   students: "Student Management",
-  carry_courses: "Carry Courses",
+  carry_courses: "Carry Course Management",
   dropped_courses: "Dropped Courses",
   advance_courses: "Advance Courses",
   courses: "Course Management"
@@ -508,7 +518,8 @@ function clearTable() {
 
 function showLogin(message = "") {
   requestVersion++;
-  studentRows=[]; courseRows=[];
+  studentRows=[]; courseRows=[]; carryRows=[]; carryStudents=[]; carryCatalog=[];
+  if($("carryDialog").open) $("carryDialog").close(); $("carryForm").reset();
   if ($("courseDialog").open) $("courseDialog").close();
   $("courseForm").reset();
   if ($("studentDialog").open) $("studentDialog").close();
@@ -554,7 +565,7 @@ function renderTable(rows, columns, manage = false) {
     });
 
     if(manage){const td=document.createElement("td");const actions=document.createElement("div");actions.className="actions";
-      for(const [label,cls,fn] of [["Edit","primary",()=>manage==="courses"?editCourse(row):editStudent(row)],["Delete","danger",()=>manage==="courses"?removeCourse(row):removeStudent(row)]]){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;actions.appendChild(b);}
+      for(const [label,cls,fn] of [["Edit","primary",()=>manage==="carry"?editCarry(row):manage==="courses"?editCourse(row):editStudent(row)],["Delete","danger",()=>manage==="carry"?removeCarry(row):manage==="courses"?removeCourse(row):removeStudent(row)]]){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;actions.appendChild(b);}
       td.appendChild(actions);tr.appendChild(td);}
     $("tableBody").appendChild(tr);
   });
@@ -593,6 +604,7 @@ async function openPage(page) {
   $("dashboardMessage").textContent = "";
 
   const overview = page === "overview";
+  $("carryTools").classList.add("hidden"); $("carryNotice").textContent="";
   $("studentTools").classList.add("hidden");
   $("courseTools").classList.add("hidden");
   $("courseNotice").textContent="";
@@ -634,6 +646,7 @@ async function openPage(page) {
     return;
   }
 
+  if(page==="carry_courses"){await loadCarry(data,version);return;}
   let columns;
 
   if (table === "students") {
@@ -690,6 +703,29 @@ async function showDashboard(user) {
   await openPage("overview");
 }
 
+
+let carryRows=[], carryStudents=[], carryCatalog=[], editingCarry=null;
+const carryColumns=[{key:"matric",label:"Matric No."},{key:"student",label:"Student Name"},{key:"course_code",label:"Course Code"},{key:"course",label:"Course Name"},{key:"credits",label:"Credits"},{key:"repeat_class",label:"Repeat Class"},{key:"registration_status",label:"Registration Status"},{key:"result_status",label:"Result Status"},{key:"notes",label:"Notes"}];
+const regOptions=["Pending","Registered","Not Registered"], resultOptions=["In Progress","Passed","Failed"];
+function options(id,items,first){const el=$(id);el.replaceChildren(new Option(first,""));for(const [v,l] of items)el.add(new Option(l,v));}
+function statuses(id,values,current){options(id,[...new Set([...values,current].filter(Boolean))].map(v=>[v,v]),"Select status");$(id).value=current;}
+async function loadCarry(data,version){
+ const [a,b]=await Promise.all([db.from("students").select("id,matric_no,full_name").limit(1000),db.from("courses").select("course_code,course_name,credit_hours").limit(1000)]);
+ if(version!==requestVersion)return;
+ if(a.error||b.error){$("dashboardMessage").textContent=(a.error||b.error).message;return;}
+ carryStudents=a.data;carryCatalog=b.data;
+ const sm=new Map(a.data.map(r=>[r.id,r])),cm=new Map(b.data.map(r=>[r.course_code,r]));
+ carryRows=data.map(r=>({...r,matric:sm.get(r.student_id)?.matric_no??"Unavailable",student:sm.get(r.student_id)?.full_name??"Unavailable",course:cm.get(r.course_code)?.course_name??"Unavailable",credits:cm.get(r.course_code)?.credit_hours}));
+ for(const [id,k] of [["carryRegFilter","registration_status"],["carryResultFilter","result_status"]]){const old=$(id).value;options(id,[...new Set(data.map(r=>r[k]).filter(Boolean))].sort().map(v=>[v,v]),"All statuses");if([...$(id).options].some(o=>o.value===old))$(id).value=old;}
+ $("carryTools").classList.remove("hidden");filterCarry();if([data,a.data,b.data].some(r=>r.length===1000))$("carryNotice").textContent="Results limited to 1,000 records per table.";
+}
+function filterCarry(){const q=$("carrySearch").value.trim().toLowerCase();const rows=carryRows.filter(r=>[r.matric,r.student,r.course_code,r.course,r.repeat_class].some(v=>String(v??"").toLowerCase().includes(q))&&[["carryRegFilter","registration_status"],["carryResultFilter","result_status"]].every(([id,k])=>!$(id).value||r[k]===$(id).value));$("carryTotal").textContent=`Showing ${rows.length} of ${carryRows.length} carry courses`;renderTable(rows,carryColumns,"carry");}
+function editCarry(row=null){if(busy)return;editingCarry=row?.id??null;$("carryFormTitle").textContent=row?"Edit Carry Course":"Add Carry Course";options("carryStudent",carryStudents.map(r=>[r.id,`${r.matric_no} - ${r.full_name}`]),"Select student");options("carryCourse",carryCatalog.map(r=>[r.course_code,`${r.course_code} - ${r.course_name}`]),"Select course");$("carryStudent").value=row?.student_id??"";$("carryCourse").value=row?.course_code??"";$("carryClass").value=row?.repeat_class??"";$("carryNotes").value=row?.notes??"";statuses("carryReg",regOptions,row?.registration_status??"Pending");statuses("carryResult",resultOptions,row?.result_status??"In Progress");$("carryError").textContent="";$("carryDialog").showModal();}
+async function removeCarry(row){if(busy||!confirm(`Delete carry course ${row.course_code} for ${row.student}?`))return;busy=true;const version=requestVersion;try{const {data,error}=await db.from("carry_courses").delete().eq("id",row.id).select("id");if(error)throw error;if(data?.length!==1)throw new Error("No record deleted. Check permissions.");if(version===requestVersion){await openPage("carry_courses");$("carryNotice").textContent="Carry course deleted successfully.";}}catch(e){if(version===requestVersion)$("carryNotice").textContent=e.message;}finally{busy=false;}}
+function initCarry(){ $("addCarry").onclick=()=>editCarry();$("cancelCarry").onclick=()=>{if(!busy)$("carryDialog").close();};$("carryDialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});$("carrySearch").oninput=filterCarry;for(const id of ["carryRegFilter","carryResultFilter"])$(id).onchange=filterCarry;
+ $("carryForm").onsubmit=async e=>{e.preventDefault();if(busy)return;const payload={student_id:$("carryStudent").value,course_code:$("carryCourse").value,repeat_class:$("carryClass").value.trim().toUpperCase()||null,registration_status:$("carryReg").value,result_status:$("carryResult").value,notes:$("carryNotes").value.trim()||null};if(!payload.student_id||!payload.course_code||!payload.registration_status||!payload.result_status)return;busy=true;$("saveCarry").disabled=true;$("carryError").textContent="";const version=requestVersion;try{const check=await db.from("carry_courses").select("id").eq("student_id",payload.student_id).eq("course_code",payload.course_code);if(check.error)throw check.error;if(check.data.some(r=>r.id!==editingCarry))throw new Error("This student already has this carry course.");const query=editingCarry?db.from("carry_courses").update(payload).eq("id",editingCarry):db.from("carry_courses").insert(payload);const {data,error}=await query.select("id");if(error)throw error;if(data?.length!==1)throw new Error("Record not saved. Check permissions.");if(version===requestVersion){$("carryDialog").close();await openPage("carry_courses");$("carryNotice").textContent="Carry course saved successfully.";}}catch(err){if(version===requestVersion)$("carryError").textContent=err.code==="23505"?"This student already has this carry course.":err.message;}finally{busy=false;$("saveCarry").disabled=false;}};
+}
+
 async function initialize() {
   if (!SUPABASE_URL.startsWith("https://") ||
       !SUPABASE_KEY.startsWith("sb_publishable_")) {
@@ -709,6 +745,7 @@ async function initialize() {
     }
   );
 
+  initCarry();
   $("addCourse").onclick=()=>editCourse();
   $("cancelCourse").onclick=()=>{if(!busy)$("courseDialog").close();};
   $("courseDialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});
