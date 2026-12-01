@@ -334,7 +334,7 @@ dialog::backdrop {background:#15354e88;}
   <button data-page="carry_courses">Carry Courses</button>
   <button data-page="dropped_courses">Dropped Courses</button>
   <button data-page="advance_courses">Advance Courses</button>
-  <button data-page="courses">Course List</button>
+  <button data-page="courses">Course Management</button>
 </nav>
 
 <main>
@@ -373,6 +373,11 @@ dialog::backdrop {background:#15354e88;}
 <input id="studentSearch" aria-label="Search students" placeholder="Search name or matric no.">
 <select id="categoryFilter" aria-label="Category"></select><select id="semesterFilter" aria-label="Semester"></select><select id="sessionFilter" aria-label="Academic session"></select></div>
 <p id="studentTotal" class="subtitle"></p><p id="studentNotice" role="status"></p></div>
+<div id="courseTools" class="hidden">
+<div class="toolbar"><button id="addCourse" class="primary">+ Add Course</button>
+<input id="courseSearch" aria-label="Search courses" placeholder="Search course code or name">
+<select id="courseSemester" aria-label="Course semester"></select></div>
+<p id="courseTotal" class="subtitle"></p><p id="courseNotice" role="status"></p></div>
 <div class="table-wrapper">
       <table>
         <thead id="tableHead"></thead>
@@ -381,7 +386,7 @@ dialog::backdrop {background:#15354e88;}
     </div>
   </div>
 
-  <footer>Smart Academic Advisor | Version 2.0</footer>
+  <footer>Smart Academic Advisor | Version 3.0</footer>
 </main>
 </div>
 </section>
@@ -396,6 +401,15 @@ dialog::backdrop {background:#15354e88;}
 <label for="fSemester">Semester</label><input id="fSemester" type="number" min="1" step="1" required>
 <p id="formError" class="message" role="alert"></p>
 <div class="actions"><button type="submit" id="saveStudent" class="primary">Save Student</button><button type="button" id="cancelStudent">Cancel</button></div>
+</form></dialog>
+<dialog id="courseDialog"><form id="courseForm">
+<h2 id="courseFormTitle">Add Course</h2>
+<label for="cCode">Course Code</label><input id="cCode" required>
+<label for="cName">Course Name</label><input id="cName" required>
+<label for="cCredit">Credits</label><input id="cCredit" type="number" min="0" step="1" required>
+<label for="cSemester">Semester</label><input id="cSemester" type="number" min="1" step="1" required>
+<p id="courseError" class="message" role="alert"></p>
+<div class="actions"><button id="saveCourse" type="submit" class="primary">Save Course</button><button id="cancelCourse" type="button">Cancel</button></div>
 </form></dialog>
 <script>
 
@@ -447,12 +461,44 @@ async function removeStudent(row) {
 }
 
 
+let courseRows=[], courseColumns=[], editingCourse=null;
+function filterCourses(){
+ const q=$("courseSearch").value.trim().toLowerCase(), sem=$("courseSemester").value;
+ const rows=courseRows.filter(r=>(!sem||String(r.semester)===sem)&&[r.course_code,r.course_name].some(v=>String(v??"").toLowerCase().includes(q)));
+ $("courseTotal").textContent=`Showing ${rows.length} of ${courseRows.length} courses`;
+ renderTable(rows,courseColumns,"courses");
+}
+function editCourse(row=null){
+ if(busy)return;
+ editingCourse=row?.course_code??null;
+ $("courseFormTitle").textContent=row?"Edit Course":"Add Course";
+ $("cCode").value=row?.course_code??""; $("cCode").readOnly=!!row;
+ $("cName").value=row?.course_name??""; $("cCredit").value=row?.credit_hours??"";
+ $("cSemester").value=row?.semester??""; $("courseError").textContent="";
+ $("courseDialog").showModal();
+}
+function courseErrorMessage(e){
+ if(e.code==="23503")return "Cannot delete this course because it is linked to student course records.";
+ if(e.code==="23505")return "This course code already exists.";
+ return e.message||"Operation failed.";
+}
+async function removeCourse(row){
+ if(busy||!confirm(`Delete ${row.course_code} - ${row.course_name}?`))return;
+ busy=true; const version=requestVersion;
+ try{
+  const {data,error}=await db.from("courses").delete().eq("course_code",row.course_code).select("course_code");
+  if(error)throw error;
+  if(data?.length!==1)throw new Error("No course deleted. Check permissions.");
+  if(version===requestVersion){await openPage("courses");$("courseNotice").textContent="Course deleted successfully.";}
+ }catch(e){if(version===requestVersion)$("courseNotice").textContent=courseErrorMessage(e);}
+ finally{busy=false;}
+}
 const pages = {
   students: "Student Management",
   carry_courses: "Carry Courses",
   dropped_courses: "Dropped Courses",
   advance_courses: "Advance Courses",
-  courses: "Course List"
+  courses: "Course Management"
 };
 
 function clearTable() {
@@ -462,7 +508,9 @@ function clearTable() {
 
 function showLogin(message = "") {
   requestVersion++;
-  studentRows=[];
+  studentRows=[]; courseRows=[];
+  if ($("courseDialog").open) $("courseDialog").close();
+  $("courseForm").reset();
   if ($("studentDialog").open) $("studentDialog").close();
   $("studentForm").reset();
   clearTable();
@@ -489,7 +537,7 @@ function renderTable(rows, columns, manage = false) {
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = columns.length + Number(manage);
+    td.colSpan = columns.length + Number(!!manage);
     td.textContent = "No records found.";
     tr.appendChild(td);
     $("tableBody").appendChild(tr);
@@ -506,7 +554,7 @@ function renderTable(rows, columns, manage = false) {
     });
 
     if(manage){const td=document.createElement("td");const actions=document.createElement("div");actions.className="actions";
-      for(const [label,cls,fn] of [["Edit","primary",()=>editStudent(row)],["Delete","danger",()=>removeStudent(row)]]){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;actions.appendChild(b);}
+      for(const [label,cls,fn] of [["Edit","primary",()=>manage==="courses"?editCourse(row):editStudent(row)],["Delete","danger",()=>manage==="courses"?removeCourse(row):removeStudent(row)]]){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;actions.appendChild(b);}
       td.appendChild(actions);tr.appendChild(td);}
     $("tableBody").appendChild(tr);
   });
@@ -546,6 +594,8 @@ async function openPage(page) {
 
   const overview = page === "overview";
   $("studentTools").classList.add("hidden");
+  $("courseTools").classList.add("hidden");
+  $("courseNotice").textContent="";
   $("studentNotice").textContent="";
   const table = overview ? "students" : page;
 
@@ -614,6 +664,14 @@ async function openPage(page) {
     studentRows=data; studentColumns=[...columns,{key:"academic_session",label:"Academic Session"}];
     fillFilters(); $("studentTools").classList.remove("hidden"); filterStudents();
     if(data.length===1000)$("studentNotice").textContent="Showing up to 1,000 records; filters apply to loaded records only.";
+  }else if(page==="courses"){
+    courseRows=data.sort((a,b)=>(a.semester??999)-(b.semester??999)||a.course_code.localeCompare(b.course_code)); courseColumns=columns;
+    const el=$("courseSemester"), old=el.value;
+    el.replaceChildren(new Option("All semesters",""));
+    [...new Set(courseRows.map(r=>r.semester).filter(v=>v!=null))].sort((a,b)=>a-b).forEach(v=>el.add(new Option(String(v),String(v))));
+    el.value=[...el.options].some(o=>o.value===old)?old:"";
+    $("courseTools").classList.remove("hidden"); filterCourses();
+    if(data.length===1000)$("courseNotice").textContent="Showing up to 1,000 records; filters apply to loaded records only.";
   }else renderTable(data, columns);
 }
 
@@ -651,6 +709,24 @@ async function initialize() {
     }
   );
 
+  $("addCourse").onclick=()=>editCourse();
+  $("cancelCourse").onclick=()=>{if(!busy)$("courseDialog").close();};
+  $("courseDialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+  $("courseSearch").oninput=filterCourses; $("courseSemester").onchange=filterCourses;
+  $("courseForm").onsubmit=async e=>{
+    e.preventDefault(); if(busy)return;
+    const payload={course_code:editingCourse??$("cCode").value.trim().toUpperCase(),course_name:$("cName").value.trim(),credit_hours:Number($("cCredit").value),semester:Number($("cSemester").value)};
+    if(!payload.course_code||!payload.course_name||$("cCredit").value===""||!Number.isInteger(payload.credit_hours)||payload.credit_hours<0||!Number.isInteger(payload.semester)||payload.semester<1){$("courseError").textContent="Please enter valid course details.";return;}
+    busy=true; $("saveCourse").disabled=true; $("courseError").textContent=""; const version=requestVersion;
+    try{
+      const {course_code,...changes}=payload;
+      const query=editingCourse!==null?db.from("courses").update(changes).eq("course_code",editingCourse):db.from("courses").insert(payload);
+      const {data,error}=await query.select("course_code"); if(error)throw error;
+      if(data?.length!==1)throw new Error("Course was not saved. Check permissions.");
+      if(version===requestVersion){$("courseDialog").close();await openPage("courses");$("courseNotice").textContent="Course saved successfully.";}
+    }catch(err){if(version===requestVersion)$("courseError").textContent=courseErrorMessage(err);}
+    finally{busy=false;$("saveCourse").disabled=false;}
+  };
   $("addStudent").onclick=()=>editStudent();
   $("cancelStudent").onclick=()=>{if(!busy)$("studentDialog").close();};
   $("studentDialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});
