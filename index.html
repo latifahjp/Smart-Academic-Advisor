@@ -383,6 +383,7 @@ dialog select, dialog textarea {width:100%;padding:12px;border:1px solid #cbd5e1
 <div id="dropTools" class="hidden">
 <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><div class="stat-card">Total Dropped Courses<div id="dropCount" class="stat-number">0</div></div><div class="stat-card">Outstanding Credit Hours<div id="dropCredits" class="stat-number">0</div></div><div class="stat-card">Not Planned (Outstanding)<div id="dropUnplanned" class="stat-number">0</div></div></div>
 <div class="toolbar"><button id="addDrop" class="primary">+ Add Dropped Course</button><input id="dropSearch" placeholder="Search student or course" aria-label="Search dropped courses"><select id="dropStatusFilter" aria-label="Dropped status"></select><select id="dropSemFilter" aria-label="Planned semester"></select></div><p id="dropTotal" class="subtitle"></p><p id="dropNotice" role="status"></p></div>
+<div id="advTools" class="hidden"><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><div class="stat-card">Total Advance Courses<div id="advCount" class="stat-number">0</div></div><div class="stat-card">Total Advance Credit Hours<div id="advCredits" class="stat-number">0</div></div><div class="stat-card">Pending Registration<div id="advPending" class="stat-number">0</div></div><div class="stat-card">Passed Courses<div id="advPassed" class="stat-number">0</div></div></div><div class="toolbar"><button id="addAdv" class="primary">+ Add Advance Course</button><input id="advSearch" placeholder="Search student or course" aria-label="Search advance courses"><select id="advRegFilter" aria-label="Registration status"></select><select id="advResultFilter" aria-label="Result status"></select><select id="advSemFilter" aria-label="Planned semester"></select></div><p id="advTotal" class="subtitle"></p><p id="advNotice" role="status"></p></div>
 <div class="table-wrapper">
       <table>
         <thead id="tableHead"></thead>
@@ -391,7 +392,7 @@ dialog select, dialog textarea {width:100%;padding:12px;border:1px solid #cbd5e1
     </div>
   </div>
 
-  <footer>Smart Academic Advisor | Version 5.0</footer>
+  <footer>Smart Academic Advisor | Version 6.0</footer>
 </main>
 </div>
 </section>
@@ -432,6 +433,18 @@ dialog select, dialog textarea {width:100%;padding:12px;border:1px solid #cbd5e1
 <label for="dropStatus">Status</label><select id="dropStatus" required></select>
 <label for="dropSem">Planned Semester</label><select id="dropSem"></select>
 <p id="dropError" class="message" role="alert"></p><div class="actions"><button id="saveDrop" class="primary" type="submit">Save Dropped Course</button><button id="cancelDrop" type="button">Cancel</button></div></form></dialog>
+<dialog id="advDialog"><form id="advForm"><h2 id="advTitle">Add Advance Course</h2>
+<label for="advStudent">Student *</label><select id="advStudent" required></select>
+<label for="advCurrent">Current Semester / Class</label><input id="advCurrent" readonly>
+<label for="advCourse">Course *</label><select id="advCourse" required></select>
+<label for="advOriginal">Original Course Semester</label><input id="advOriginal" readonly>
+<label for="advCredit">Credit Hours</label><input id="advCredit" readonly>
+<label for="advClass">Advance Class</label><input id="advClass">
+<label for="advSem">Planned Semester</label><select id="advSem"></select>
+<label for="advReg">Registration Status</label><select id="advReg" required></select>
+<label for="advResult">Result Status</label><select id="advResult" required></select>
+<label for="advNotes">Notes</label><textarea id="advNotes" rows="3"></textarea>
+<p id="advValidation" role="status"></p><p id="advError" class="message" role="alert"></p><div class="actions"><button id="saveAdv" class="primary" type="submit">Save Advance Course</button><button id="cancelAdv" type="button">Cancel</button></div></form></dialog>
 <script>
 
 // SUPABASE CONFIGURATION
@@ -518,7 +531,7 @@ const pages = {
   students: "Student Management",
   carry_courses: "Carry Course Management",
   dropped_courses: "Dropped Course Management",
-  advance_courses: "Advance Courses",
+  advance_courses: "Advance Course Management",
   courses: "Course Management"
 };
 
@@ -529,6 +542,7 @@ function clearTable() {
 
 function showLogin(message = "") {
   requestVersion++;
+  advRows=[];advStudents=[];advCatalog=[];editingAdv=null;if($("advDialog").open)$("advDialog").close();$("advForm").reset();for(const id of ["advStudent","advCourse"])$(id).replaceChildren();for(const id of ["advCurrent","advOriginal","advCredit","advNotes"])$(id).value="";$("advValidation").textContent="";$("advError").textContent="";
   studentRows=[]; courseRows=[]; carryRows=[]; carryStudents=[]; carryCatalog=[]; dropRows=[]; dropStudents=[]; dropCatalog=[]; editingDrop=null; if($("dropDialog").open) $("dropDialog").close(); $("dropForm").reset(); for(const id of ["dropStudent","dropCourse"]) $(id).replaceChildren();
   if($("carryDialog").open) $("carryDialog").close(); $("carryForm").reset();
   if ($("courseDialog").open) $("courseDialog").close();
@@ -576,7 +590,7 @@ function renderTable(rows, columns, manage = false) {
     });
 
     if(manage){const td=document.createElement("td");const actions=document.createElement("div");actions.className="actions";
-      for(const [label,cls,fn] of [["Edit","primary",()=>manage==="drop"?editDrop(row):manage==="carry"?editCarry(row):manage==="courses"?editCourse(row):editStudent(row)],["Delete","danger",()=>manage==="drop"?removeDrop(row):manage==="carry"?removeCarry(row):manage==="courses"?removeCourse(row):removeStudent(row)]]){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;actions.appendChild(b);}
+      for(const [label,cls,fn] of [["Edit","primary",()=>manage==="adv"?editAdv(row):manage==="drop"?editDrop(row):manage==="carry"?editCarry(row):manage==="courses"?editCourse(row):editStudent(row)],["Delete","danger",()=>manage==="adv"?removeAdv(row):manage==="drop"?removeDrop(row):manage==="carry"?removeCarry(row):manage==="courses"?removeCourse(row):removeStudent(row)]]){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;actions.appendChild(b);}
       td.appendChild(actions);tr.appendChild(td);}
     $("tableBody").appendChild(tr);
   });
@@ -615,6 +629,7 @@ async function openPage(page) {
   $("dashboardMessage").textContent = "";
 
   const overview = page === "overview";
+  $("advTools").classList.add("hidden");$("advNotice").textContent="";
   $("dropTools").classList.add("hidden"); $("dropNotice").textContent="";
   $("carryTools").classList.add("hidden"); $("carryNotice").textContent="";
   $("studentTools").classList.add("hidden");
@@ -660,6 +675,7 @@ async function openPage(page) {
 
   if(page==="carry_courses"){await loadCarry(data,version);return;}
   if(page==="dropped_courses"){await loadDrop(data,version);return;}
+  if(page==="advance_courses"){await loadAdv(data,version);return;}
   let columns;
 
   if (table === "students") {
@@ -765,6 +781,39 @@ function initDrop(){
  $("dropForm").onsubmit=async e=>{e.preventDefault();if(busy)return;const payload={student_id:$("dropStudent").value,course_code:$("dropCourse").value,reason:$("dropReason").value.trim()||null,status:$("dropStatus").value,planned_semester:$("dropSem").value===""?null:Number($("dropSem").value)};if(!payload.student_id||!payload.course_code||!dropStatuses.includes(payload.status)||(payload.planned_semester!==null&&(!Number.isInteger(payload.planned_semester)||payload.planned_semester<1||payload.planned_semester>6))){$("dropError").textContent="Please enter valid details.";return;}busy=true;$("saveDrop").disabled=true;$("dropError").textContent="";const version=requestVersion,id=editingDrop;try{const check=await db.from("dropped_courses").select("id").eq("student_id",payload.student_id).eq("course_code",payload.course_code);if(check.error)throw check.error;if(check.data.some(r=>r.id!==id))throw new Error("This student already has this dropped course.");if(version!==requestVersion)return;const query=id?db.from("dropped_courses").update(payload).eq("id",id):db.from("dropped_courses").insert(payload);const {data,error}=await query.select("id");if(error)throw error;if(data?.length!==1)throw new Error("Record not saved. Check permissions.");if(version===requestVersion){$("dropDialog").close();await openPage("dropped_courses");$("dropNotice").textContent="Dropped course saved successfully.";}}catch(err){if(version===requestVersion)$("dropError").textContent=dropError(err);}finally{busy=false;$("saveDrop").disabled=false;}};
 }
 
+let advRows=[],advStudents=[],advCatalog=[],editingAdv=null;
+const advColumns=[["matric","Matric No."],["student","Student Name"],["studentSemester","Student Semester"],["course_code","Course Code"],["course","Course Name"],["courseSemester","Original Course Semester"],["credits","Credit Hours"],["class_name","Advance Class"],["registration_status","Registration Status"],["planned","Planned Semester"],["result_status","Result Status"],["notes","Notes"]].map(([key,label])=>({key,label}));
+async function loadAdv(data,version){
+ const [a,b]=await Promise.all([db.from("students").select("id,matric_no,full_name,semester,class_name").limit(1000),db.from("courses").select("course_code,course_name,credit_hours,semester").limit(1000)]);
+ if(version!==requestVersion)return;
+ if(a.error||b.error){$("dashboardMessage").textContent=(a.error||b.error).message;return;}
+ advStudents=a.data;advCatalog=b.data;
+ const sm=new Map(a.data.map(r=>[r.id,r])),cm=new Map(b.data.map(r=>[r.course_code,r]));
+ advRows=data.map(r=>{const st=sm.get(r.student_id),c=cm.get(r.course_code);return {...r,matric:st?.matric_no??"Unavailable",student:st?.full_name??"Unavailable",studentSemester:st?.semester,course:c?.course_name??"Unavailable",courseSemester:c?.semester,credits:c?.credit_hours,planned:r.planned_semester==null?"Not Planned":`Semester ${r.planned_semester}`};});
+ $("advCount").textContent=advRows.length;$("advCredits").textContent=advRows.some(r=>r.credits==null)?"—":advRows.reduce((n,r)=>n+Number(r.credits),0);$("advPending").textContent=advRows.filter(r=>r.registration_status==="Pending").length;$("advPassed").textContent=advRows.filter(r=>r.result_status==="Passed").length;
+ for(const [id,items,label] of [["advRegFilter",regOptions.map(v=>[v,v]),"All registration statuses"],["advResultFilter",resultOptions.map(v=>[v,v]),"All result statuses"],["advSemFilter",[["none","Not Planned"],...dropSemesters],"All planned semesters"]]){const old=$(id).value;options(id,items,label);if([...$(id).options].some(o=>o.value===old))$(id).value=old;}
+ $("advTools").classList.remove("hidden");filterAdv();if([data,a.data,b.data].some(r=>r.length===1000))$("advNotice").textContent="Results and summary limited to 1,000 loaded records per table.";
+}
+function filterAdv(){const q=$("advSearch").value.trim().toLowerCase(),sem=$("advSemFilter").value;const rows=advRows.filter(r=>[r.matric,r.student,r.course_code,r.course,r.class_name].some(v=>String(v??"").toLowerCase().includes(q))&&[["advRegFilter","registration_status"],["advResultFilter","result_status"]].every(([id,k])=>!$(id).value||r[k]===$(id).value)&&(!sem||(sem==="none"?r.planned_semester==null:String(r.planned_semester)===sem)));$("advTotal").textContent=`Showing ${rows.length} of ${advRows.length} advance courses`;renderTable(rows,advColumns,"adv");}
+function advPayload(){return {student_id:$("advStudent").value,course_code:$("advCourse").value,class_name:$("advClass").value.trim().toUpperCase()||null,registration_status:$("advReg").value,result_status:$("advResult").value,planned_semester:$("advSem").value===""?null:Number($("advSem").value),notes:$("advNotes").value.trim()||null};}
+function validateAdv(p,st,c,old){
+ if(!st||!c)return "Select a student and course.";
+ if(!regOptions.includes(p.registration_status)||!resultOptions.includes(p.result_status))return "Select valid statuses.";
+ const n=p.planned_semester;
+ if(n!==null&&(!Number.isInteger(n)||n<1||n>6))return "Planned semester must be 1–6.";
+ const same=old&&old.student_id===p.student_id&&old.course_code===p.course_code&&old.planned_semester===n;
+ if(!same){const current=Number(st.semester),original=Number(c.semester);if(!Number.isInteger(current)||current<1||!Number.isInteger(original)||original<=current)return "Advance course must belong to a later semester than the student's current semester.";if(n!==null&&(n<current||n>=original))return "Planned semester must be at least the current semester and earlier than the original course semester.";}
+ return "";
+}
+function updateAdv(){const p=advPayload(),st=advStudents.find(r=>r.id===p.student_id),c=advCatalog.find(r=>r.course_code===p.course_code);$("advCurrent").value=st?`Semester ${st.semester??"—"} / ${st.class_name??"—"}`:"";$("advOriginal").value=c?.semester??"";$("advCredit").value=c?.credit_hours??"";const err=validateAdv(p,st,c,editingAdv);$("advValidation").textContent=err||"Semester validation: PASS";$("advValidation").style.color=err?"#b91c1c":"#047857";$("advError").textContent="";}
+function editAdv(row=null){if(busy)return;editingAdv=row;$("advTitle").textContent=row?"Edit Advance Course":"Add Advance Course";options("advStudent",advStudents.map(r=>[r.id,`${r.matric_no} - ${r.full_name}`]),"Select student");options("advCourse",advCatalog.map(r=>[r.course_code,`${r.course_code} - ${r.course_name}`]),"Select course");$("advStudent").value=row?.student_id??"";$("advCourse").value=row?.course_code??"";$("advClass").value=row?.class_name??"";$("advNotes").value=row?.notes??"";statuses("advReg",regOptions,row?.registration_status??"Pending");statuses("advResult",resultOptions,row?.result_status??"In Progress");options("advSem",dropSemesters,"Not Planned");$("advSem").value=row?.planned_semester==null?"":String(row.planned_semester);updateAdv();$("advDialog").showModal();}
+function advError(e){return e.code==="23505"?"This student already has this advance course.":e.message||"Operation failed.";}
+async function removeAdv(row){if(busy||!confirm(`Delete advance course ${row.course_code} for ${row.student}?`))return;busy=true;const version=requestVersion;try{const {data,error}=await db.from("advance_courses").delete().eq("id",row.id).select("id");if(error)throw error;if(data?.length!==1)throw new Error("No record deleted. Check permissions.");if(version===requestVersion){await openPage("advance_courses");$("advNotice").textContent="Advance course deleted successfully.";}}catch(e){if(version===requestVersion)$("advNotice").textContent=advError(e);}finally{busy=false;}}
+function initAdv(){
+ $("addAdv").onclick=()=>editAdv();$("cancelAdv").onclick=()=>{if(!busy)$("advDialog").close();};$("advDialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});$("advSearch").oninput=filterAdv;for(const id of ["advRegFilter","advResultFilter","advSemFilter"])$(id).onchange=filterAdv;for(const id of ["advStudent","advCourse","advSem","advReg","advResult"])$(id).onchange=updateAdv;
+ $("advForm").onsubmit=async e=>{e.preventDefault();if(busy)return;const p=advPayload(),old=editingAdv,id=old?.id,version=requestVersion;const err=validateAdv(p,advStudents.find(r=>r.id===p.student_id),advCatalog.find(r=>r.course_code===p.course_code),old);if(err){$("advError").textContent=err;return;}busy=true;$("saveAdv").disabled=true;$("advError").textContent="";try{const check=await db.from("advance_courses").select("id").eq("student_id",p.student_id).eq("course_code",p.course_code);if(check.error)throw check.error;if(check.data.some(r=>r.id!==id))throw new Error("This student already has this advance course.");if(version!==requestVersion)return;const query=id?db.from("advance_courses").update(p).eq("id",id):db.from("advance_courses").insert(p);const {data,error}=await query.select("id");if(error)throw error;if(data?.length!==1)throw new Error("Record not saved. Check permissions.");if(version===requestVersion){$("advDialog").close();await openPage("advance_courses");$("advNotice").textContent="Advance course saved successfully.";}}catch(err){if(version===requestVersion)$("advError").textContent=advError(err);}finally{busy=false;$("saveAdv").disabled=false;}};
+}
+
 async function initialize() {
   if (!SUPABASE_URL.startsWith("https://") ||
       !SUPABASE_KEY.startsWith("sb_publishable_")) {
@@ -786,6 +835,7 @@ async function initialize() {
 
   initCarry();
   initDrop();
+  initAdv();
   $("addCourse").onclick=()=>editCourse();
   $("cancelCourse").onclick=()=>{if(!busy)$("courseDialog").close();};
   $("courseDialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});
